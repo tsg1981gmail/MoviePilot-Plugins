@@ -10193,6 +10193,41 @@ class BrushFlowLowFreqFeatureTests(unittest.TestCase):
         self.assertEqual(defaults["notify_traffic_times"], "07:30,21:00")
         self.assertTrue(defaults["notify_error"])
 
+    def test_maybe_notify_traffic_daily_hot_syncs_saved_switch(self):
+        plugin, store, sent = self._notify_plugin({"notify_traffic": False})
+        plugin.get_config = lambda: {
+            "notify": True,
+            "notify_traffic": True,
+            "notify_traffic_times": "07:30,21:00",
+        }
+        plugin._BrushFlowLowFreq__maybe_notify_traffic_daily(
+            now=datetime(2026, 11, 28, 21, 5)
+        )
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(store["notify_traffic_daily"]["slots"]["21:00"]["sent"])
+        self.assertTrue(plugin._brush_config.notify_traffic)
+
+    def test_sync_traffic_config_updates_times(self):
+        plugin, _, _ = self._notify_plugin()
+        plugin.get_config = lambda: {"notify_traffic_times": "08:00,20:00"}
+        changed = plugin._BrushFlowLowFreq__sync_traffic_config_from_store()
+        self.assertIn("notify_traffic_times=08:00,20:00", changed)
+        self.assertEqual(plugin._brush_config.notify_traffic_times, "08:00,20:00")
+
+    def test_sync_traffic_config_keeps_values_when_store_unavailable(self):
+        plugin, _, _ = self._notify_plugin({"notify_traffic_times": "07:30,21:00"})
+        self.assertEqual(plugin._BrushFlowLowFreq__sync_traffic_config_from_store(), [])
+        plugin.get_config = lambda: (_ for _ in ()).throw(RuntimeError("db down"))
+        self.assertEqual(plugin._BrushFlowLowFreq__sync_traffic_config_from_store(), [])
+        self.assertEqual(plugin._brush_config.notify_traffic_times, "07:30,21:00")
+        self.assertTrue(plugin._brush_config.notify_traffic)
+
+    def test_notify_daily_traffic_skips_slot_removed_from_config(self):
+        plugin, _, sent = self._notify_plugin()
+        plugin._brush_config.notify_traffic_times = "08:00,20:00"
+        plugin.notify_daily_traffic("07:30", now=datetime(2026, 11, 28, 7, 30))
+        self.assertEqual(sent, [])
+
 
 if __name__ == "__main__":
     unittest.main()

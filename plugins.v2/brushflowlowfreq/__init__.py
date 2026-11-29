@@ -2488,7 +2488,7 @@ class BrushFlowLowFreq(_PluginBase):
     # 插件图标
     plugin_icon = "brush.jpg"
     # 插件版本
-    plugin_version = "4.5.0"
+    plugin_version = "4.5.1"
     # 插件作者
     plugin_author = "jxxghp,InfinityPacer"
     # 作者主页
@@ -3261,12 +3261,14 @@ class BrushFlowLowFreq(_PluginBase):
                 "kwargs": {"seconds": check_interval_seconds}
             })
 
+        traffic_times: List[str] = []
         if brush_config.enabled and brush_config.notify and brush_config.notify_traffic:
             for time_text in parse_notify_times(brush_config.notify_traffic_times):
                 parsed_time = parse_notify_time_parts(time_text)
                 if not parsed_time:
                     continue
                 hour, minute = parsed_time
+                traffic_times.append(time_text)
                 services.append({
                     "id": f"BrushFlowLowFreqTrafficDaily_{hour:02d}{minute:02d}",
                     "name": f"shualiu流量日报（{time_text}）",
@@ -3275,6 +3277,17 @@ class BrushFlowLowFreq(_PluginBase):
                     "kwargs": {"hour": hour, "minute": minute},
                     "func_kwargs": {"slot": time_text},
                 })
+
+        if traffic_times:
+            self.__log_status(f"流量日报定时服务已注册：{'、'.join(traffic_times)}")
+        elif not brush_config.enabled:
+            self.__log_status("流量日报定时服务未注册：插件未启用")
+        elif not brush_config.notify:
+            self.__log_status("流量日报定时服务未注册：通知总开关已关闭")
+        elif not brush_config.notify_traffic:
+            self.__log_status("流量日报定时服务未注册：流量日报开关已关闭")
+        else:
+            self.__log_status("流量日报定时服务未注册：未配置有效时点")
 
         if not services:
             self.__log_status("站点刷流服务未开启")
@@ -13704,6 +13717,66 @@ class BrushFlowLowFreq(_PluginBase):
             f"{month_label}下载：{StringUtils.str_filesize(month_downloaded)}"
         )
 
+    @staticmethod
+    def __coerce_bool(value, default: bool) -> bool:
+        """把已保存配置里的开关值宽松地转成布尔值。"""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in ("true", "1", "yes", "on"):
+                return True
+            if normalized in ("false", "0", "no", "off"):
+                return False
+            return default
+        if isinstance(value, (int, float)):
+            return bool(value)
+        return default
+
+    def __sync_traffic_config_from_store(self) -> List[str]:
+        """
+        从已保存配置热同步流量日报相关字段。
+
+        插件保存配置正常会触发服务重注册；若升级/热重载与保存撞车，运行实例可能仍持旧配置，
+        导致日报服务没有注册、check 补偿也读不到新开关。这里每分钟对一次已保存配置，发生
+        变化时直接更新内存中的配置，保证最迟在下一次检查时补发。
+        """
+        brush_config = self.__get_brush_config()
+        if not brush_config:
+            return []
+        get_config = getattr(self, "get_config", None)
+        if not callable(get_config):
+            return []
+        try:
+            saved = get_config()
+        except Exception as err:
+            logger.debug(f"刷流流量日报配置热同步跳过：读取已保存配置失败：{err}")
+            return []
+        if not isinstance(saved, dict) or not saved:
+            return []
+
+        changed: List[str] = []
+        for attr in ("enabled", "notify", "notify_traffic"):
+            if attr not in saved:
+                continue
+            current = getattr(brush_config, attr, None)
+            new_value = self.__coerce_bool(saved.get(attr), bool(current))
+            if current != new_value:
+                setattr(brush_config, attr, new_value)
+                changed.append(f"{attr}={new_value}")
+
+        if "notify_traffic_times" in saved:
+            new_times = normalize_notify_times(saved.get("notify_traffic_times"))
+            if new_times != brush_config.notify_traffic_times:
+                brush_config.notify_traffic_times = new_times
+                changed.append(f"notify_traffic_times={new_times}")
+
+        if changed:
+            summary = "，".join(changed)
+            logger.info(f"刷流流量日报检测到已保存配置变更，已热同步：{summary}")
+            self.__log_status(f"流量日报配置已热同步：{summary}")
+        return changed
+
     def notify_daily_traffic(self, slot: str, now: Optional[datetime] = None) -> None:
         """
         发送指定时点的流量日报；同一天同一时点最多尝试 3 次，间隔至少 10 分钟。
@@ -13712,10 +13785,14 @@ class BrushFlowLowFreq(_PluginBase):
         if not parsed_slot:
             logger.warning(f"刷流流量日报时间格式非法：{slot}")
             return
+        self.__sync_traffic_config_from_store()
         brush_config = self.__get_brush_config()
         if not brush_config or not brush_config.enabled:
             return
         if not self.__notify_allowed("traffic"):
+            return
+        if slot not in parse_notify_times(brush_config.notify_traffic_times):
+            logger.info(f"刷流流量日报时点 {slot} 已不在当前配置中，跳过发送")
             return
         now = now or datetime.now(tz=pytz.timezone(settings.TZ))
         today = now.strftime("%Y-%m-%d")
@@ -13758,6 +13835,7 @@ class BrushFlowLowFreq(_PluginBase):
         """
         补发最近一个已到点但未发送的时点；更早的时点直接标记跳过。
         """
+        self.__sync_traffic_config_from_store()
         brush_config = self.__get_brush_config()
         if not brush_config or not brush_config.enabled:
             return
