@@ -1950,6 +1950,7 @@ class BrushConfig:
         self.site_hr_active = config.get("site_hr_active", False)
         self.site_skip_tips = config.get("site_skip_tips", False)
         self.include_second_page = config.get("include_second_page", False)
+        self.include_third_page = config.get("include_third_page", False)
         self.upload_protection_enabled = config.get("upload_protection_enabled", False)
         self.upload_protection_rehearsal = config.get("upload_protection_rehearsal", False)
         self.upload_protection_low_upspeed_kbs = self.__parse_number(
@@ -2212,6 +2213,7 @@ class BrushConfig:
             "site_hr_active",
             "site_skip_tips",
             "include_second_page",
+            "include_third_page",
             "upload_protection_enabled",
             "upload_protection_rehearsal",
             "upload_protection_low_upspeed_kbs",
@@ -2305,6 +2307,7 @@ class BrushConfig:
     "site_hr_active": true,
     "site_skip_tips": true,
     "include_second_page": false,
+    "include_third_page": false,
     "upload_protection_enabled": false,
     "upload_protection_rehearsal": false,
     "upload_protection_low_upspeed_kbs": 150,
@@ -2488,7 +2491,7 @@ class BrushFlowLowFreq(_PluginBase):
     # 插件图标
     plugin_icon = "brush.jpg"
     # 插件版本
-    plugin_version = "4.5.1"
+    plugin_version = "4.5.2"
     # 插件作者
     plugin_author = "jxxghp,InfinityPacer"
     # 作者主页
@@ -5675,6 +5678,22 @@ class BrushFlowLowFreq(_PluginBase):
                                                         }
                                                     }
                                                 ]
+                                            },
+                                            {
+                                                'component': 'VCol',
+                                                'props': {
+                                                    'cols': 12,
+                                                    'md': 4
+                                                },
+                                                'content': [
+                                                    {
+                                                        'component': 'VSwitch',
+                                                        'props': {
+                                                            'model': 'include_third_page',
+                                                            'label': '选种包含第三页',
+                                                        }
+                                                    }
+                                                ]
                                             }
                                         ]
                                     },
@@ -6041,6 +6060,7 @@ class BrushFlowLowFreq(_PluginBase):
             "brush_sequential": False,
             "proxy_delete": False,
             "include_second_page": False,
+            "include_third_page": False,
             "free_remaining_time_skip_range": "",
             "interval_upspeed": "",
             "interval_upspeed_check_count": 3,
@@ -6551,6 +6571,11 @@ class BrushFlowLowFreq(_PluginBase):
             source_items=window_content,
             target_item=items_by_tab.get("download_tab"),
             model="include_second_page"
+        )
+        self.__move_form_model_to_tab(
+            source_items=window_content,
+            target_item=items_by_tab.get("download_tab"),
+            model="include_third_page"
         )
         self.__move_form_model_to_tab(
             source_items=window_content,
@@ -8726,9 +8751,10 @@ class BrushFlowLowFreq(_PluginBase):
 
         self.__log_status(f"开始获取站点 {siteinfo.name} 的新种子 ...")
         diagnostic_pages = 0
-        if brush_config.include_second_page:
+        max_pages = 3 if brush_config.include_third_page else (2 if brush_config.include_second_page else 1)
+        if max_pages > 1:
             torrents = []
-            for page in range(2):
+            for page in range(max_pages):
                 page_torrents = self.__with_quiet_external_fetch_logs(
                     self.torrents_chain.browse,
                     domain=siteinfo.domain,
@@ -14758,6 +14784,7 @@ class BrushFlowLowFreq(_PluginBase):
             "brush_sequential": brush_config.brush_sequential,
             "proxy_delete": brush_config.proxy_delete,
             "include_second_page": brush_config.include_second_page,
+            "include_third_page": brush_config.include_third_page,
             "active_time_range": brush_config.active_time_range,
             "active_time_range_enabled": brush_config.active_time_range_enabled,
             "cron": brush_config.cron,

@@ -5916,6 +5916,7 @@ class BrushFlowLowFreqFeatureTests(unittest.TestCase):
         self.assertTrue({
             "free_remaining_time_skip_range",
             "include_second_page",
+            "include_third_page",
         }.issubset(models_by_tab["download_tab"]))
         self.assertTrue({
             "delete_size_range",
@@ -5935,6 +5936,7 @@ class BrushFlowLowFreqFeatureTests(unittest.TestCase):
         self.assertNotIn("free_remaining_time_skip_range", models_by_tab["base_tab"])
         self.assertNotIn("delete_size_range", models_by_tab["base_tab"])
         self.assertNotIn("include_second_page", models_by_tab["other_tab"])
+        self.assertNotIn("include_third_page", models_by_tab["other_tab"])
         self.assertNotIn("proxy_delete", models_by_tab["other_tab"])
         self.assertTrue(all(component == "VCol" for component in row_children_by_tab["download_tab"]))
         self.assertTrue(all(component == "VCol" for component in row_children_by_tab["delete_tab"]))
@@ -10227,6 +10229,108 @@ class BrushFlowLowFreqFeatureTests(unittest.TestCase):
         plugin._brush_config.notify_traffic_times = "08:00,20:00"
         plugin.notify_daily_traffic("07:30", now=datetime(2026, 11, 28, 7, 30))
         self.assertEqual(sent, [])
+
+
+    @staticmethod
+    def _paged_site_torrent(page, index):
+        torrent_hash = f"{page:02d}{index:02d}abcd"
+        return SimpleNamespace(
+            site=1,
+            site_name="站点1",
+            site_proxy=False,
+            site_cookie="",
+            site_ua="ua",
+            title=f"page {page + 1} torrent {index}",
+            description="desc",
+            imdbid=None,
+            page_url=f"details.php?id={page}{index}",
+            pubdate="",
+            date_elapsed=None,
+            freedate="",
+            uploadvolumefactor=1,
+            downloadvolumefactor=1,
+            hit_and_run=False,
+            volume_factor="",
+            freedate_diff="",
+            enclosure=f"magnet:?xt=urn:btih:{torrent_hash}",
+            size=1234,
+            seeders=1,
+        )
+
+    def _fetch_paged_site_torrents(self, config):
+        class FakeDownloader:
+            def __init__(self):
+                self.tag_hashes = {}
+
+            def is_inactive(self):
+                return False
+
+            def add_torrent(self, **kwargs):
+                self.tag_hashes[kwargs["tag"][-1]] = kwargs["content"].rsplit("btih:", 1)[-1]
+                return True
+
+            def get_torrent_id_by_tag(self, tags):
+                return self.tag_hashes.get(tags)
+
+        plugin = self._new_qb_plugin(config=config, downloader=FakeDownloader())
+        plugin.eventmanager = SimpleNamespace(send_event=lambda **kwargs: None)
+        plugin.sites_helper = SimpleNamespace(get_indexers=lambda: [])
+        plugin.site_oper = SimpleNamespace(
+            get=lambda siteid: SimpleNamespace(id=siteid, name="站点1", domain="site1.test")
+        )
+        requested_pages = []
+
+        def browse(domain, page=0):
+            requested_pages.append(page)
+            return [
+                self._paged_site_torrent(page, 0),
+                self._paged_site_torrent(page, 1),
+            ]
+
+        plugin.torrents_chain = SimpleNamespace(browse=browse)
+        torrent_tasks = {}
+        plugin._BrushFlowLowFreq__brush_site_torrents(
+            siteid=1,
+            torrent_tasks=torrent_tasks,
+            statistic_info={"count": 0},
+            subscribe_titles=set(),
+        )
+        return requested_pages, torrent_tasks
+
+    def test_include_third_page_fetches_three_pages(self):
+        requested_pages, torrent_tasks = self._fetch_paged_site_torrents(
+            {"include_third_page": True}
+        )
+        self.assertEqual([0, 1, 2], requested_pages)
+        self.assertEqual(
+            {"0000abcd", "0001abcd", "0100abcd", "0101abcd", "0200abcd", "0201abcd"},
+            set(torrent_tasks),
+        )
+
+    def test_include_third_page_implies_second_page(self):
+        requested_pages, torrent_tasks = self._fetch_paged_site_torrents(
+            {"include_third_page": True, "include_second_page": False}
+        )
+        self.assertEqual([0, 1, 2], requested_pages)
+        self.assertEqual(6, len(torrent_tasks))
+
+    def test_include_second_page_does_not_fetch_third_page(self):
+        requested_pages, _ = self._fetch_paged_site_torrents(
+            {"include_second_page": True, "include_third_page": False}
+        )
+        self.assertEqual([0, 1], requested_pages)
+
+    def test_include_third_page_off_fetches_first_page_only(self):
+        requested_pages, _ = self._fetch_paged_site_torrents({})
+        self.assertEqual([0], requested_pages)
+
+    def test_include_third_page_can_be_overridden_per_site(self):
+        config = self.module.BrushConfig({
+            "enable_site_config": True,
+            "site_config": json.dumps([{"sitename": "站点1", "include_third_page": True}]),
+        })
+        self.assertTrue(config.group_site_configs["站点1"].include_third_page)
+        self.assertFalse(config.include_third_page)
 
 
 if __name__ == "__main__":
